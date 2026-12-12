@@ -27,8 +27,7 @@ chromadb>=0.5.0,<0.6.0
 pysqlite3-binary>=0.5.2,<0.6.0; platform_system == "Linux"
 tiktoken>=0.7.0,<1.0.0
 
-yt-dlp[default,curl-cffi]>=2025.1.26
-yt-dlp-ejs>=0.8.0
+yt-dlp[default,deno,curl-cffi]>=2025.1.26
 pydub>=0.25.1,<0.26.0
 ffmpeg-python>=0.2.0
 
