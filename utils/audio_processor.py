@@ -1,20 +1,16 @@
+
 import os
+import logging
 
 try:
     import yt_dlp
-except Exception:
+except ImportError:
     yt_dlp = None
 
 try:
     from pydub import AudioSegment
-except Exception:
+except ImportError:
     AudioSegment = None
-
-try:
-    from curl_cffi import requests as _curl_requests
-    _HAS_CURL_CFFI = True
-except Exception:
-    _HAS_CURL_CFFI = False
 
 try:
     from yt_dlp.networking.impersonate import ImpersonateTarget
@@ -24,119 +20,304 @@ try:
             return ImpersonateTarget.parse_from_str(name)
         except Exception:
             return ImpersonateTarget(name)
-except Exception:
+
+except ImportError:
     def _impersonate_target(name: str = "chrome"):
         return name
 
-DOWNLOAD_DIR = 'downloads'
+
+# --------------------------------------------------
+# CONFIGURATION
+# --------------------------------------------------
+
+DOWNLOAD_DIR = "downloads"
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
-def _build_youtube_dl_options(output_path: str, attempt: int = 0) -> dict:
+# --------------------------------------------------
+# YOUTUBE DOWNLOAD OPTIONS
+# --------------------------------------------------
+
+def _build_youtube_dl_options(output_path: str) -> dict:
+    """
+    Build yt-dlp options using its default YouTube
+    extraction strategy and installed EJS runtime.
+    """
+
     options = {
         "format": "bestaudio/best",
         "outtmpl": output_path,
+
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "wav",
             }
         ],
+
         "quiet": False,
         "no_warnings": False,
         "noplaylist": True,
+
         "retries": 5,
         "fragment_retries": 5,
         "file_access_retries": 5,
         "extractor_retries": 5,
+
         "socket_timeout": 60,
         "ignoreerrors": False,
+        "overwrites": True,
     }
-
-    if _HAS_CURL_CFFI:
-        options["impersonate"] = _impersonate_target("chrome")
 
     return options
 
 
+# --------------------------------------------------
+# DOWNLOAD YOUTUBE AUDIO
+# --------------------------------------------------
 
 def download_youtube_audio(url: str) -> str:
-    if yt_dlp is None:
-        raise RuntimeError("yt-dlp is not installed. Please install requirements first.")
+    """
+    Download YouTube audio and convert it to WAV.
 
-    output_path = os.path.join(DOWNLOAD_DIR, "%(title)s.%(ext)s")
-    max_attempts = 4
-    last_error: Exception | None = None
+    Returns:
+        Path to downloaded WAV file.
+    """
+
+    if yt_dlp is None:
+        raise RuntimeError(
+            "yt-dlp is not installed. "
+            "Add yt-dlp to requirements.txt."
+        )
+
+    output_path = os.path.join(
+        DOWNLOAD_DIR,
+        "%(id)s.%(ext)s"
+    )
+
+    max_attempts = 3
+    last_error = None
 
     for attempt in range(max_attempts):
-        try:
-            opts = _build_youtube_dl_options(output_path, attempt)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                if not info:
-                    raise RuntimeError("The video metadata could not be retrieved.")
-                filename = ydl.prepare_filename(info)
-                wav_path = os.path.splitext(filename)[0] + ".wav"
-        except Exception as exc:
-            last_error = exc
-            print(f"  ⚠️ yt-dlp attempt {attempt + 1}/{max_attempts} failed: {exc}")
-            continue
 
-        if os.path.exists(wav_path):
-            return wav_path
-        return filename
+        try:
+            logger.info(
+                "YouTube download attempt %s/%s",
+                attempt + 1,
+                max_attempts
+            )
+
+            options = _build_youtube_dl_options(output_path)
+
+            with yt_dlp.YoutubeDL(options) as ydl:
+
+                info = ydl.extract_info(
+                    url,
+                    download=True
+                )
+
+                if not info:
+                    raise RuntimeError(
+                        "Could not retrieve YouTube video metadata."
+                    )
+
+                filename = ydl.prepare_filename(info)
+
+                wav_path = os.path.splitext(filename)[0] + ".wav"
+
+                if os.path.exists(wav_path):
+                    logger.info("Audio downloaded: %s", wav_path)
+                    return wav_path
+
+                raise RuntimeError(
+                    f"WAV file was not generated: {wav_path}"
+                )
+
+        except Exception as exc:
+
+            last_error = exc
+
+            logger.exception(
+                "YouTube download attempt %s failed",
+                attempt + 1
+            )
 
     raise RuntimeError(
-        "Unable to download the YouTube audio after multiple attempts. "
-        "The video may be private, age-restricted, region-blocked, or YouTube has "
-        "temporarily throttled downloads. Please try:\n"
-        "- A different video URL\n"
-        "- Using a local file instead\n"
-        "- Installing a JavaScript runtime: `pip install yt-dlp[default]` or `npm install -g jsdom`\n"
-        "  (see https://github.com/yt-dlp/yt-dlp/wiki/EJS for details)"
+        f"YouTube audio download failed after "
+        f"{max_attempts} attempts. "
+        f"Last error: {type(last_error).__name__}: {last_error}"
     ) from last_error
 
 
+# --------------------------------------------------
+# CONVERT LOCAL AUDIO TO WAV
+# --------------------------------------------------
+
 def convert_to_wav(input_path: str) -> str:
+    """
+    Convert a local audio/video file into mono 16 kHz WAV.
+    """
+
     if AudioSegment is None:
-        raise RuntimeError("pydub is not installed. Please install requirements first.")
+        raise RuntimeError(
+            "pydub is not installed. Install it using requirements.txt."
+        )
+
+    if not os.path.isfile(input_path):
+        raise FileNotFoundError(
+            f"Input file does not exist: {input_path}"
+        )
 
     output_path = os.path.splitext(input_path)[0] + "_converted.wav"
-    audio = AudioSegment.from_file(input_path)
-    audio = audio.set_channels(1).set_frame_rate(16000)
-    audio.export(output_path, format="wav")
-    return output_path
+
+    try:
+        audio = AudioSegment.from_file(input_path)
+
+        audio = (
+            audio
+            .set_channels(1)
+            .set_frame_rate(16000)
+        )
+
+        audio.export(
+            output_path,
+            format="wav"
+        )
+
+        logger.info("Converted audio: %s", output_path)
+
+        return output_path
+
+    except Exception as exc:
+        raise RuntimeError(
+            f"Audio conversion failed: {exc}"
+        ) from exc
 
 
-def chunk_audio(wav_path: str, chunk_minutes: int = 10) -> list:
+# --------------------------------------------------
+# AUDIO CHUNKING
+# --------------------------------------------------
+
+def chunk_audio(
+    wav_path: str,
+    chunk_minutes: int = 10
+) -> list:
+    """
+    Split WAV audio into smaller chunks.
+
+    Default chunk duration: 10 minutes.
+    """
+
     if AudioSegment is None:
-        raise RuntimeError("pydub is not installed. Please install requirements first.")
+        raise RuntimeError(
+            "pydub is not installed."
+        )
 
-    audio = AudioSegment.from_wav(wav_path)
-    chunk_ms = chunk_minutes * 60 * 1000
+    if not os.path.isfile(wav_path):
+        raise FileNotFoundError(
+            f"WAV file not found: {wav_path}"
+        )
 
-    chunks = []
+    if chunk_minutes <= 0:
+        raise ValueError(
+            "chunk_minutes must be greater than zero."
+        )
 
-    for i, start in enumerate(range(0, len(audio), chunk_ms)):
-        chunk = audio[start: start + chunk_ms]
-        chunk_path = f"{wav_path}_chunk_{i}.wav"
-        chunk.export(chunk_path, format="wav")
-        chunks.append(chunk_path)
+    try:
+        audio = AudioSegment.from_wav(wav_path)
 
-    return chunks
+        chunk_ms = chunk_minutes * 60 * 1000
 
+        chunks = []
+
+        for i, start in enumerate(
+            range(0, len(audio), chunk_ms)
+        ):
+
+            chunk = audio[
+                start:start + chunk_ms
+            ]
+
+            chunk_path = f"{wav_path}_chunk_{i}.wav"
+
+            chunk.export(
+                chunk_path,
+                format="wav"
+            )
+
+            chunks.append(chunk_path)
+
+            logger.info(
+                "Created audio chunk: %s",
+                chunk_path
+            )
+
+        if not chunks:
+            raise RuntimeError(
+                "No audio chunks were generated. "
+                "The input audio may be empty."
+            )
+
+        return chunks
+
+    except Exception as exc:
+        raise RuntimeError(
+            f"Audio chunking failed: {exc}"
+        ) from exc
+
+
+# --------------------------------------------------
+# MAIN INPUT PROCESSOR
+# --------------------------------------------------
 
 def process_input(source: str) -> list:
-    if source.startswith("http://") or source.startswith("https://"):
-        print("Detected YouTube URL. Downloading audio...")
+    """
+    Process either a YouTube URL or local audio/video file.
+
+    Pipeline:
+        Input
+          ↓
+        Download / Convert
+          ↓
+        WAV Audio
+          ↓
+        Audio Chunking
+          ↓
+        Return chunk paths
+    """
+
+    if not source or not source.strip():
+        raise ValueError(
+            "Please provide a YouTube URL or local file path."
+        )
+
+    source = source.strip()
+
+    if source.startswith(("http://", "https://")):
+
+        logger.info("Detected YouTube URL.")
+
         wav_path = download_youtube_audio(source)
+
     else:
-        print("Detected local file. Converting to WAV...")
+
+        logger.info("Detected local file.")
+
         wav_path = convert_to_wav(source)
 
-    print("Chunking audio...")
-    chunks = chunk_audio(wav_path)
-    print(f"Audio ready — {len(chunks)} chunk(s) created.")
-    return chunks
+    logger.info("Starting audio chunking.")
 
+    chunks = chunk_audio(
+        wav_path,
+        chunk_minutes=10
+    )
+
+    logger.info(
+        "Audio processing completed. Generated %s chunks.",
+        len(chunks)
+    )
+
+    return chunks
