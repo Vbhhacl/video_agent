@@ -32,19 +32,19 @@ DOWNLOAD_DIR = 'downloads'
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 
+
 def _build_youtube_dl_options(output_path: str, attempt: int = 0) -> dict:
-    base = {
+    options = {
         "format": "bestaudio/best",
         "outtmpl": output_path,
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "wav",
-                "preferredquality": "192",
             }
         ],
-        "quiet": True,
-        "no_warnings": True,
+        "quiet": False,
+        "no_warnings": False,
         "noplaylist": True,
         "retries": 5,
         "fragment_retries": 5,
@@ -52,61 +52,13 @@ def _build_youtube_dl_options(output_path: str, attempt: int = 0) -> dict:
         "extractor_retries": 5,
         "socket_timeout": 60,
         "ignoreerrors": False,
-        **({"impersonate": _impersonate_target("chrome")} if _HAS_CURL_CFFI else {}),
-        "http_headers": {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/125.0.0.0 Safari/537.36"
-            ),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Accept-Encoding": "gzip, deflate, br",
-            "Origin": "https://www.youtube.com",
-            "Referer": "https://www.youtube.com/",
-        },
     }
 
-    if attempt == 0:
-        base["extractor_args"] = {
-            "youtube": {
-                "player_client": ["web_embedded", "android", "web"],
-                "player_skip": ["configs", "webplayer", "js"],
-            }
-        }
-    elif attempt == 1:
-        base["extractor_args"] = {
-            "youtube": {
-                "player_client": ["android", "web_embedded", "ios"],
-                "player_skip": ["configs", "webplayer", "js"],
-            }
-        }
-    elif attempt == 2:
-        base["extractor_args"] = {
-            "youtube": {
-                "player_client": ["web_embedded", "android"],
-                "player_skip": ["configs", "webplayer", "js"],
-            }
-        }
-        base["impersonate"] = _impersonate_target("chrome")
-        for cookie_path in [
-            os.path.expanduser("~/.config/yt-dlp/cookies.txt"),
-            os.path.expanduser("~/.cache/yt-dlp/cookies.txt"),
-            "cookies.txt",
-        ]:
-            if os.path.exists(cookie_path):
-                base["cookiefile"] = cookie_path
-                break
-    elif attempt == 3:
-        base["extractor_args"] = {
-            "youtube": {
-                "player_client": ["tv_embedded", "tv"],
-                "player_skip": ["configs", "webplayer", "js"],
-            }
-        }
-        base["impersonate"] = _impersonate_target("chrome")
+    if _HAS_CURL_CFFI:
+        options["impersonate"] = _impersonate_target("chrome")
 
-    return base
+    return options
+
 
 
 def download_youtube_audio(url: str) -> str:
