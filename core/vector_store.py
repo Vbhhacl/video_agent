@@ -56,6 +56,17 @@ def build_vector_store(transcript: str) -> Any:
     chunks = splitter.split_text(transcript)
     docs = [Document(page_content=chunk, metadata={"chunk_index": i}) for i, chunk in enumerate(chunks)]
     embeddings = get_embeddings()
+    # Start from a clean collection: the collection is persisted on disk, so
+    # without this every new video's chunks pile up on top of earlier ones and
+    # the chat answers mix in content from previous transcripts.
+    try:
+        Chroma(
+            collection_name=COLLECTION_NAME,
+            embedding_function=embeddings,
+            persist_directory=CHROMA_DIR,
+        ).delete_collection()
+    except Exception:
+        pass  # nothing to clear on a first run
     vector_store = Chroma.from_documents(
         documents=docs,
         embedding=embeddings,
