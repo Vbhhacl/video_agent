@@ -18,14 +18,27 @@ else:
     _AUDIO_IMPORT_ERROR = None
 
 SARVAM_PIECE_SECONDS = 25
-# "base" keeps memory usage safe on Streamlit Cloud (~1GB RAM free tier).
-# Use WHISPER_MODEL=tiny for even lower memory, or small/medium for higher accuracy.
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
-SARVAM_API_KEY = os.getenv("SARVAM_API_KEY")
 SARVAM_STT_TRANSLATE_URL = "https://api.sarvam.ai/speech-to-text-translate"
-SARVAM_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
+
+# NOTE: these are read lazily (at call time), NOT at import time. app.py / main.py
+# import this module before load_dotenv() / load_secrets() run, so values read at
+# import time would always miss anything stored in .env or Streamlit secrets.
+def _whisper_model_name() -> str:
+    # "base" keeps memory usage safe on Streamlit Cloud (~1GB RAM free tier).
+    # Use WHISPER_MODEL=tiny for even lower memory, or small/medium for higher accuracy.
+    return os.getenv("WHISPER_MODEL", "base")
+
+
+def _sarvam_api_key():
+    return os.getenv("SARVAM_API_KEY")
+
+
+def _sarvam_model() -> str:
+    return os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
+
 
 _model = None
+_model_name = None
 
 
 def _require_runtime():
@@ -37,10 +50,12 @@ def _require_runtime():
 
 def load_model():
     _require_runtime()
-    global _model
-    if _model is None:
-        print(f"Loading Whisper model: {WHISPER_MODEL} ...")
-        _model = whisper.load_model(WHISPER_MODEL)
+    global _model, _model_name
+    name = _whisper_model_name()
+    if _model is None or _model_name != name:
+        print(f"Loading Whisper model: {name} ...")
+        _model = whisper.load_model(name)
+        _model_name = name
         print("Whisper model loaded.")
     return _model
 
@@ -52,10 +67,10 @@ def transcribe_chunk_whisper(chunk_path: str) -> str:
 
 
 def _send_to_sarvam(piece_path: str) -> str:
-    headers = {"api-subscription-key": SARVAM_API_KEY}
+    headers = {"api-subscription-key": _sarvam_api_key()}
     with open(piece_path, "rb") as f:
         files = {"file": (os.path.basename(piece_path), f, "audio/wav")}
-        data = {"model": SARVAM_MODEL, "with_diarization": "false"}
+        data = {"model": _sarvam_model(), "with_diarization": "false"}
         response = requests.post(
             SARVAM_STT_TRANSLATE_URL,
             headers=headers,
@@ -72,7 +87,7 @@ def _send_to_sarvam(piece_path: str) -> str:
 
 def transcribe_chunk_sarvam(chunk_path: str) -> str:
     _require_runtime()
-    if not SARVAM_API_KEY:
+    if not _sarvam_api_key():
         raise RuntimeError("SARVAM_API_KEY is not set in environment / .env")
 
     audio = AudioSegment.from_wav(chunk_path)

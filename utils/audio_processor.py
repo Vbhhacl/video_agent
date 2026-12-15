@@ -1,5 +1,6 @@
 
 import os
+import shutil
 import logging
 
 try:
@@ -71,6 +72,32 @@ def _build_youtube_dl_options(output_path: str) -> dict:
         "ignoreerrors": False,
         "overwrites": True,
     }
+
+    # YouTube now requires a JavaScript runtime to solve its player challenges.
+    # Tell yt-dlp about every runtime that is actually installed (deno or node).
+    runtimes = {
+        name: {} for name in ("deno", "node", "bun") if shutil.which(name)
+    }
+    if runtimes:
+        options["js_runtimes"] = runtimes
+    else:
+        logger.warning(
+            "No JavaScript runtime (deno/node/bun) found; YouTube downloads "
+            "will likely fail. Install Node.js (see packages.txt)."
+        )
+    # Allow yt-dlp to fetch its challenge-solver script if the bundled one is missing.
+    options["remote_components"] = ["ejs:github"]
+
+    # Cloud/datacenter IPs are often blocked by YouTube ("confirm you're not a
+    # bot"). A cookies.txt exported from a logged-in browser fixes that.
+    cookie_file = os.getenv("YOUTUBE_COOKIES_FILE")
+    cookie_text = os.getenv("YOUTUBE_COOKIES")  # full cookies.txt contents (e.g. a secret)
+    if cookie_text and not cookie_file:
+        cookie_file = os.path.join(DOWNLOAD_DIR, "_cookies.txt")
+        with open(cookie_file, "w") as fh:
+            fh.write(cookie_text)
+    if cookie_file and os.path.isfile(cookie_file):
+        options["cookiefile"] = cookie_file
 
     return options
 
