@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import time
 from dotenv import load_dotenv
@@ -325,6 +326,12 @@ with st.sidebar:
     st.markdown('<span class="badge badge-purple">Input</span>', unsafe_allow_html=True)
     source = st.text_input("YouTube URL or File Path", placeholder="https://youtube.com/watch?v=... or /path/to/file.mp4")
 
+    uploaded = st.file_uploader(
+        "…or upload audio/video",
+        type=["mp3", "wav", "m4a", "aac", "ogg", "flac", "mp4", "mkv", "mov", "webm"],
+        help="Use this if YouTube downloads are blocked on the server.",
+    )
+
     language = st.selectbox("Language", ["english", "hinglish"], index=0)
 
     run_btn = st.button("⚡  Analyse", use_container_width=True)
@@ -347,8 +354,8 @@ st.markdown('<div class="hero-sub">Transcribe · Summarise · Chat with your mee
 st.markdown("---")
 
 if run_btn:
-    if not source.strip():
-        st.error("Please enter a YouTube URL or file path.")
+    if not source.strip() and uploaded is None:
+        st.error("Please enter a YouTube URL / file path, or upload a file.")
     else:
         st.session_state.pipeline_done = False
         st.session_state.result = None
@@ -365,6 +372,12 @@ if run_btn:
                 st.info("⚙️ Pipeline running — see sidebar for live status…")
 
             update_step("audio", "active")
+            if uploaded is not None:
+                os.makedirs("downloads", exist_ok=True)
+                safe_name = os.path.basename(uploaded.name)
+                source = os.path.join("downloads", f"upload_{safe_name}")
+                with open(source, "wb") as fh:
+                    fh.write(uploaded.getbuffer())
             chunks = process_input(source)
             update_step("audio", "done")
 

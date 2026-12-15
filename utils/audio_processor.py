@@ -42,7 +42,43 @@ logger = logging.getLogger(__name__)
 # YOUTUBE DOWNLOAD OPTIONS
 # --------------------------------------------------
 
-def _build_youtube_dl_options(output_path: str) -> dict:
+# Each retry uses a different set of YouTube player clients. Some clients work
+# without the JS challenge or from IPs where the default web client is blocked.
+_CLIENT_STRATEGIES = [
+    None,                                  # yt-dlp defaults
+    ["tv", "web_safari"],
+    ["android_vr"],
+    ["mweb"],
+]
+
+
+def _explain_download_error(exc: Exception) -> str:
+    """Turn a raw yt-dlp error into advice the user can act on."""
+    msg = str(exc).lower()
+    if "not a bot" in msg or "sign in to confirm" in msg or "cookies" in msg:
+        return (
+            "YouTube blocked this server (bot check). Add a cookies.txt via the "
+            "YOUTUBE_COOKIES secret / YOUTUBE_COOKIES_FILE, or upload the audio/"
+            "video file directly instead."
+        )
+    if "javascript runtime" in msg or "js runtime" in msg or "n challenge" in msg or "signature" in msg:
+        return (
+            "No JavaScript runtime found for YouTube's player challenge. Install "
+            "Node.js or Deno (on Streamlit Cloud add `nodejs` to packages.txt) "
+            "and restart the app."
+        )
+    if "private video" in msg or "members-only" in msg:
+        return "This video is private or members-only."
+    if "confirm your age" in msg or "age-restricted" in msg or "age restricted" in msg:
+        return "This video is age-restricted. Provide cookies from a logged-in account."
+    if "not available in your country" in msg or "geo" in msg:
+        return "This video is region-blocked for the server's location."
+    if "ffmpeg" in msg or "ffprobe" in msg:
+        return "ffmpeg is not installed or not on PATH (add `ffmpeg` to packages.txt)."
+    return "YouTube refused or throttled the download. Try again later or upload the file."
+
+
+def _build_youtube_dl_options(output_path: str, clients=None) -> dict:
     """
     Build yt-dlp options using its default YouTube
     extraction strategy and installed EJS runtime.
@@ -85,6 +121,9 @@ def _build_youtube_dl_options(output_path: str) -> dict:
             "No JavaScript runtime (deno/node/bun) found; YouTube downloads "
             "will likely fail. Install Node.js (see packages.txt)."
         )
+    if clients:
+        options["extractor_args"] = {"youtube": {"player_client": clients}}
+
     # Allow yt-dlp to fetch its challenge-solver script if the bundled one is missing.
     options["remote_components"] = ["ejs:github"]
 
@@ -125,7 +164,7 @@ def download_youtube_audio(url: str) -> str:
         "%(id)s.%(ext)s"
     )
 
-    max_attempts = 3
+    max_attempts = len(_CLIENT_STRATEGIES)
     last_error = None
 
     for attempt in range(max_attempts):
@@ -137,7 +176,8 @@ def download_youtube_audio(url: str) -> str:
                 max_attempts
             )
 
-            options = _build_youtube_dl_options(output_path)
+            clients = _CLIENT_STRATEGIES[attempt % len(_CLIENT_STRATEGIES)]
+            options = _build_youtube_dl_options(output_path, clients)
 
             with yt_dlp.YoutubeDL(options) as ydl:
 
@@ -173,9 +213,9 @@ def download_youtube_audio(url: str) -> str:
             )
 
     raise RuntimeError(
-        f"YouTube audio download failed after "
-        f"{max_attempts} attempts. "
-        f"Last error: {type(last_error).__name__}: {last_error}"
+        f"YouTube audio download failed after {max_attempts} attempts. "
+        f"{_explain_download_error(last_error)}\n"
+        f"Technical detail: {type(last_error).__name__}: {last_error}"
     ) from last_error
 
 
