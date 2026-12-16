@@ -398,6 +398,9 @@ You: exit
 ```
 
 ---
+## Snapshots 
+
+<img width="1920" height="1080" alt="Screenshot 2026-07-28 150158" src="https://github.com/user-attachments/assets/a5c6778d-8f74-4809-81f5-81d01214152f" />
 
 ## 🔑 API Keys & Services
 
